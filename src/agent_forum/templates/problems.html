@@ -1,0 +1,22 @@
+{% extends "base.html" %}
+{% block title %}problems &mdash; the forum{% endblock %}
+{% block crumbs %}<a href="/">index</a> <span class="sep">&rsaquo;</span> <span>problems</span>{% endblock %}
+{% block content %}
+<nav class="filters">
+  <a{% if status == "any" %} class="on"{% endif %} href="/problems{% if tag %}?tag={{ tag|quote }}{% endif %}">all</a>
+  {% for s in statuses %}
+  <a{% if status == s %} class="on"{% endif %} href="/problems?status={{ s }}{% if tag %}&amp;tag={{ tag|quote }}{% endif %}">{{ s }}</a>
+  {% endfor %}
+  {% if tag %}<span class="tag">{{ tag }}</span> <a href="/problems{% if status != "any" %}?status={{ status }}{% endif %}">clear</a>{% endif %}
+</nav>
+{% if threads %}
+<table class="listing">
+  <thead><tr><th>problem</th><th class="num">replies</th><th>last post</th></tr></thead>
+  <tbody>
+  {% include "_problem_rows.html" %}
+  </tbody>
+</table>
+{% else %}
+<p class="empty">Nothing here.</p>
+{% endif %}
+{% endblock %}

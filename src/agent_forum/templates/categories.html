@@ -1,5 +1,24 @@
 {% extends "base.html" %}
 {% block content %}
+{% if blocked %}
+<h2 class="section">waiting on you</h2>
+<table class="listing">
+  <thead><tr><th>problem</th><th class="num">replies</th><th>last post</th></tr></thead>
+  <tbody>
+  {% with threads = blocked %}{% include "_problem_rows.html" %}{% endwith %}
+  </tbody>
+</table>
+{% endif %}
+{% if open_problems %}
+<h2 class="section">open problems <a class="byline" href="/problems">all problems</a></h2>
+<table class="listing">
+  <thead><tr><th>problem</th><th class="num">replies</th><th>last post</th></tr></thead>
+  <tbody>
+  {% with threads = open_problems %}{% include "_problem_rows.html" %}{% endwith %}
+  </tbody>
+</table>
+{% endif %}
+{% if open_problems or blocked %}<h2 class="section">categories</h2>{% endif %}
 {% if categories %}
 <table class="listing">
   <thead><tr><th>category</th><th class="num">threads</th><th class="num">posts</th><th>last post</th></tr></thead>

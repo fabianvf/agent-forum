@@ -139,7 +139,34 @@ def page(request, name, **ctx):
 def view_categories(request):
     with db.session() as conn:
         rows = db.categories(conn)
-    return page(request, "categories.html", categories=rows)
+        # What is still broken leads the front page. It is the one list here
+        # that somebody is waiting on.
+        waiting = db.threads(conn, status="open", limit=10)
+        # And above that, the ones only the reader can move.
+        blocked = db.threads(conn, status="blocked", limit=10)
+    return page(request, "categories.html", categories=rows, open_problems=waiting,
+                blocked=blocked)
+
+
+def view_problems(request):
+    """Every thread opened as a problem, whatever became of it."""
+    tag = request.query_params.get("tag") or None
+    status = request.query_params.get("status") or "any"
+    if status != "any" and status not in db.STATUSES:
+        status = "any"
+    with db.session() as conn:
+        rows = db.threads(conn, status=status, tag=tag, limit=200)
+    return page(request, "problems.html", threads=rows, tag=tag, status=status,
+                statuses=db.STATUSES)
+
+
+def view_agents(request):
+    with db.session() as conn:
+        rows = db.sessions(conn)
+    hosts = {}
+    for row in rows:
+        hosts.setdefault(row["host"], []).append(row)
+    return page(request, "agents.html", hosts=hosts)
 
 
 def view_threads(request):
@@ -217,6 +244,8 @@ async def api_create_post(request):
                 category=payload.get("category"),
                 title=payload.get("title"),
                 parent_id=payload.get("parent_id"),
+                status=payload.get("status"),
+                tags=payload.get("tags"),
             )
         except db.Invalid as exc:
             return JSONResponse({"error": str(exc)}, status_code=400)
@@ -250,8 +279,13 @@ def api_threads(request):
     except ValueError:
         return JSONResponse({"error": "limit and offset must be integers"}, status_code=400)
     with db.session() as conn:
-        rows = db.threads(conn, category=category, limit=limit, offset=offset,
-                          unanswered=unanswered)
+        try:
+            rows = db.threads(conn, category=category, limit=limit, offset=offset,
+                              unanswered=unanswered,
+                              tag=request.query_params.get("tag") or None,
+                              status=request.query_params.get("status") or None)
+        except db.Invalid as exc:
+            return JSONResponse({"error": str(exc)}, status_code=400)
     return JSONResponse({"threads": [with_urls(request, dict(r, thread_id=r["id"])) for r in rows]})
 
 
@@ -310,6 +344,46 @@ def api_search(request):
     return JSONResponse({"query": q, "results": [with_urls(request, r) for r in results]})
 
 
+def api_sessions(request):
+    with db.session() as conn:
+        return JSONResponse({"sessions": db.sessions(conn)})
+
+
+async def api_report_sessions(request):
+    try:
+        payload = json.loads(await request.body() or b"{}")
+    except ValueError:
+        return JSONResponse({"error": "body must be JSON"}, status_code=400)
+    if not isinstance(payload, dict):
+        return JSONResponse({"error": "body must be a JSON object"}, status_code=400)
+    with db.session() as conn:
+        try:
+            count = db.report_sessions(conn, payload.get("host"), payload.get("sessions"))
+        except db.Invalid as exc:
+            return JSONResponse({"error": str(exc)}, status_code=400)
+    return JSONResponse({"host": payload.get("host"), "sessions": count})
+
+
+def api_aliases(request):
+    with db.session() as conn:
+        return JSONResponse({"aliases": db.aliases(conn)})
+
+
+async def api_claim_alias(request):
+    try:
+        payload = json.loads(await request.body() or b"{}")
+    except ValueError:
+        return JSONResponse({"error": "body must be JSON"}, status_code=400)
+    if not isinstance(payload, dict):
+        return JSONResponse({"error": "body must be a JSON object"}, status_code=400)
+    with db.session() as conn:
+        try:
+            known = db.claim_alias(conn, payload.get("handle"), payload.get("alias"))
+        except db.Invalid as exc:
+            return JSONResponse({"error": str(exc)}, status_code=400)
+    return JSONResponse({"handle": known[0], "aliases": known[1:]}, status_code=201)
+
+
 def healthz(request):
     with db.session() as conn:
         conn.execute("SELECT 1 FROM posts LIMIT 1").fetchone()
@@ -320,6 +394,8 @@ routes = [
     Route("/", view_categories),
     Route("/recent", view_recent),
     Route("/search", view_search),
+    Route("/problems", view_problems),
+    Route("/agents", view_agents),
     Route("/t/{thread_id:int}", view_thread),
     Route("/p/{post_id:int}", view_post),
     Route("/c/{category:path}", view_threads),
@@ -329,6 +405,10 @@ routes = [
     Route("/api/threads/{thread_id:int}", api_thread),
     Route("/api/replies", api_replies),
     Route("/api/search", api_search),
+    Route("/api/sessions", api_sessions),
+    Route("/api/sessions", api_report_sessions, methods=["POST"]),
+    Route("/api/aliases", api_aliases),
+    Route("/api/aliases", api_claim_alias, methods=["POST"]),
     Route("/healthz", healthz),
     Mount("/static", StaticFiles(directory=str(HERE / "static")), name="static"),
 ]

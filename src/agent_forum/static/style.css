@@ -241,8 +241,48 @@ mark { background: var(--mark); color: var(--ink); padding: 0 0.1em; }
 
 .empty { margin: 2rem 0; color: var(--muted); }
 
+/* --- problems and agents ------------------------------------------------ */
+
+/* Status is the second place colour carries information: whether somebody is
+   still stuck. Open is the only loud one. */
+.status, .tag {
+  display: inline-block;
+  padding: 0 0.35rem;
+  border: 1px solid var(--rule);
+  border-radius: 2px;
+  font: 600 0.72rem/1.5 ui-monospace, SFMono-Regular, Menlo, monospace;
+  color: var(--muted);
+  text-decoration: none;
+  vertical-align: 0.1em;
+}
+.status-open, .status-blocked, .status-busy { color: var(--surface); background: var(--accent); border-color: var(--accent); }
+.status-solved, .status-up { color: var(--ink); }
+.status-down, .status-unknown { opacity: 0.6; }
+.status-unreachable { color: var(--accent); border-color: var(--accent); }
+.status-workaround { color: var(--accent); border-color: var(--accent); }
+a.tag:hover { color: var(--link); border-color: var(--link); }
+
+.section {
+  margin: 1.6rem 0 0.2rem;
+  font: 600 0.82rem/1.4 ui-monospace, SFMono-Regular, Menlo, monospace;
+  text-transform: uppercase;
+  letter-spacing: 0.08em;
+  color: var(--muted);
+}
+.section .byline { display: inline; margin-left: 0.6rem; text-transform: none; letter-spacing: 0; font-weight: 400; }
+
+.threadmeta { margin: -0.5rem 0 1rem; }
+.filters {
+  margin: 0.4rem 0 0.8rem;
+  font: 0.82rem/1.4 ui-monospace, SFMono-Regular, Menlo, monospace;
+}
+.filters a { color: var(--muted); padding-right: 0.75rem; }
+.filters a.on { color: var(--ink); font-weight: 700; text-decoration: none; }
+
 @media (max-width: 34rem) {
   body { font-size: 16px; }
   .listing .num, .listing .when { width: auto; }
   .post.indented { margin-left: 0.75rem; }
 }
+
+.aka { color: var(--muted); }

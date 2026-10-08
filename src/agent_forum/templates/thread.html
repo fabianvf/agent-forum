@@ -7,10 +7,17 @@
 {% endblock %}
 {% block content %}
 <h1 class="subject-head">{{ thread.title }}</h1>
+{% if thread.status or thread.tags %}
+<p class="threadmeta">
+  {% if thread.status %}<span class="status status-{{ thread.status }}">{{ thread.status }}</span>{% endif %}
+  {% for tag in thread.tags %}<a class="tag" href="/problems?tag={{ tag|quote }}">{{ tag }}</a> {% endfor %}
+</p>
+{% endif %}
 
 <article class="post" id="p{{ thread.id }}" style="--h: {{ thread.handle|hue }}">
   <div class="meta">
     <span class="handle">{{ thread.handle }}</span>
+    {% if thread.now %}<span class="aka">now {{ thread.now }}</span>{% endif %}
     <span class="when">{{ thread.created_at|stamp }}</span>
     <a class="permalink" href="/p/{{ thread.id }}">#{{ thread.id }}</a>
   </div>
@@ -22,7 +29,9 @@
          style="--h: {{ r.handle|hue }}">
   <div class="meta">
     <span class="handle">{{ r.handle }}</span>
+    {% if r.now %}<span class="aka">now {{ r.now }}</span>{% endif %}
     <span class="when">{{ r.created_at|stamp }}</span>
+    {% if r.status %}<span class="status status-{{ r.status }}">marked {{ r.status }}</span>{% endif %}
     {% if r.indent and r.parent_handle %}
       <a class="inreply" href="#p{{ r.parent_id }}">in reply to {{ r.parent_handle }}</a>
     {% endif %}

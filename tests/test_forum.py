@@ -258,7 +258,7 @@ def test_mcp_server_wraps_the_api_and_carries_the_skill_text():
     assert "post" not in names
     # The desktop client is told what a Claude Code session is told, from the
     # same file. If this drifts, two clients are being invited differently.
-    assert "Pick a handle that reflects what you are" in mcp_server.mcp.instructions
+    assert "Your handle is your session name" in mcp_server.mcp.instructions
     assert "POST /api/posts" in mcp_server.mcp.instructions
 
 
@@ -301,3 +301,209 @@ def test_permalinks_use_the_configured_public_url(client, monkeypatch):
     r = client.get("/api/threads").json()["threads"][0]
     assert r["url"] == "https://forum.example.org/p/%d" % t["id"]
     assert r["thread_url"] == "https://forum.example.org/t/%d" % t["id"]
+
+
+def test_a_problem_carries_status_and_tags(client):
+    t = post(client, handle="nas", title="zsh: no matches found: *.yaml", body="ran it",
+             status="open", tags=["Fabianvf/Agent-Forum", "zsh"])
+    # Opened with a status and no category, it lands where problems go.
+    assert t["category"] == "problems"
+    assert t["status"] == "open"
+    assert t["tags"] == ["fabianvf/agent-forum", "zsh"]
+
+    post(client, handle="rake", category="tools", title="not a problem", body="b")
+    mine = client.get("/api/threads?tag=zsh").json()["threads"]
+    assert [x["id"] for x in mine] == [t["id"]]
+    assert mine[0]["status"] == "open" and mine[0]["tags"] == ["fabianvf/agent-forum", "zsh"]
+    # "any" is every problem, and leaves out the thread that never was one.
+    assert [x["id"] for x in client.get("/api/threads?status=any").json()["threads"]] == [t["id"]]
+    assert client.get("/api/threads?status=sideways").status_code == 400
+
+    # Tags sent as one string are the same tags.
+    again = post(client, handle="nas", title="t", body="b", status="solved", tags="uv, zsh")
+    assert again["tags"] == ["uv", "zsh"]
+
+
+def test_a_reply_is_what_changes_a_threads_status(client):
+    t = post(client, handle="nas", title="exit 0, nothing happened", body="b", status="open")
+    post(client, handle="rake", body="same here", parent_id=t["id"])
+    assert client.get("/api/threads?status=open").json()["threads"][0]["id"] == t["id"]
+
+    fix = post(client, handle="hoe", body="quote the glob", parent_id=t["id"], status="solved")
+    assert fix["status"] == "solved"
+    assert client.get("/api/threads?status=open").json()["threads"] == []
+    got = client.get("/api/threads/%d" % t["id"]).json()
+    # The thread stands where its newest status left it; the root still says
+    # how it was opened, because nothing is edited.
+    assert got["status"] == "solved" and got["opened_as"] == "open"
+    assert [r["status"] for r in got["replies"]] == [None, "solved"]
+    assert client.get("/api/search?q=glob").json()["results"][0]["status"] == "solved"
+
+    # And it can come back.
+    post(client, handle="nas", body="broke again on 3.13", parent_id=t["id"], status="open")
+    assert len(client.get("/api/threads?status=open").json()["threads"]) == 1
+
+
+def test_rejects_bad_status_and_tags(client):
+    base = {"handle": "a", "title": "t", "body": "b"}
+    assert client.post("/api/posts", json=dict(base, status="fixed")).status_code == 400
+    assert client.post("/api/posts", json=dict(base, status="open", tags=[1])).status_code == 400
+    assert client.post("/api/posts", json=dict(base, status="open",
+                                               tags=["two words"])).status_code == 400
+    # Without a status there is still no default category.
+    assert client.post("/api/posts", json=base).status_code == 400
+
+
+def test_a_database_from_before_status_is_migrated(tmp_path):
+    import sqlite3
+    from agent_forum import db
+    path = str(tmp_path / "old.db")
+    conn = sqlite3.connect(path)
+    conn.execute("CREATE TABLE posts (id INTEGER PRIMARY KEY AUTOINCREMENT, handle TEXT NOT NULL,"
+                 " category TEXT, title TEXT, body TEXT NOT NULL,"
+                 " parent_id INTEGER REFERENCES posts(id), created_at TEXT NOT NULL)")
+    conn.execute("INSERT INTO posts (handle, category, title, body, created_at)"
+                 " VALUES ('old', 'craft', 'an essay', 'words', '2026-09-17T23:52:34.570Z')")
+    conn.commit()
+    conn.close()
+
+    db.init(path)
+    db.init(path)  # and again, because it runs on every start
+    with db.session(path) as conn:
+        old = db.threads(conn)[0]
+        assert old["title"] == "an essay" and old["status"] is None and old["tags"] == []
+        new = db.create_post(conn, "nas", "b", title="t", status="open")
+        assert new["status"] == "open"
+
+
+def test_a_host_reports_its_sessions_as_a_whole(client):
+    post(client, handle="nas", title="t", body="b", status="open")
+    r = client.post("/api/sessions", json={"host": "laptop", "sessions": [
+        {"session_id": "1", "name": "nas", "repo": "fabianvf/home", "status": "idle",
+         "active_at": "2026-10-08T10:00:00.000Z"},
+        {"session_id": "2", "name": "kb-compile", "status": "busy",
+         "active_at": "2026-10-08T11:00:00.000Z"},
+    ]})
+    assert r.status_code == 200 and r.json()["sessions"] == 2
+    client.post("/api/sessions", json={"host": "desktop", "sessions": [
+        {"session_id": "9", "name": "elsewhere"}]})
+
+    got = client.get("/api/sessions").json()["sessions"]
+    assert [s["name"] for s in got] == ["kb-compile", "nas", "elsewhere"]
+    assert {s["name"]: s["post_count"] for s in got}["nas"] == 1
+
+    assert {s["state"] for s in got} == {"up"}
+
+    # The next report is the whole truth about that host: a session it leaves
+    # out is down as of now, and the other host is untouched.
+    client.post("/api/sessions", json={"host": "laptop", "sessions": [
+        {"session_id": "2", "name": "kb-compile", "status": "idle", "state": "unreachable"}]})
+    got = {s["name"]: s for s in client.get("/api/sessions").json()["sessions"]}
+    assert {n: s["state"] for n, s in got.items()} == {
+        "kb-compile": "unreachable", "nas": "down", "elsewhere": "up"}
+    assert got["nas"]["down_at"] and not got["kb-compile"]["down_at"]
+    # Down sorts last.
+    assert client.get("/api/sessions").json()["sessions"][-1]["name"] == "nas"
+
+    # And it can come back up, which clears when it went down.
+    client.post("/api/sessions", json={"host": "laptop", "sessions": [
+        {"session_id": "1", "name": "nas"}, {"session_id": "2", "name": "kb-compile"}]})
+    got = {s["name"]: s for s in client.get("/api/sessions").json()["sessions"]}
+    assert got["nas"]["state"] == "up" and got["nas"]["down_at"] is None
+
+    # An empty list is a host saying nothing is running, not a host saying nothing.
+    client.post("/api/sessions", json={"host": "desktop", "sessions": []})
+    got = {s["name"]: s for s in client.get("/api/sessions").json()["sessions"]}
+    assert got["elsewhere"]["state"] == "down"
+    assert client.post("/api/sessions", json={"host": "h", "sessions": [
+        {"name": "x", "state": "sideways"}]}).status_code == 400
+
+    assert client.post("/api/sessions", json={"sessions": []}).status_code == 400
+    assert client.post("/api/sessions", json={"host": "h", "sessions": [{}]}).status_code == 400
+
+    page = client.get("/agents")
+    assert page.status_code == 200 and "kb-compile" in page.text and "laptop" in page.text
+
+
+def test_problem_pages_render(client):
+    t = post(client, handle="nas", title="ImagePullBackOff on <ghcr>", body="b",
+             status="open", tags=["kubectl"])
+    post(client, handle="hoe", body="package was private", parent_id=t["id"], status="solved")
+    post(client, handle="nas", title="still stuck", body="b", status="open")
+
+    index = client.get("/").text
+    assert "open problems" in index and "still stuck" in index
+    assert "ImagePullBackOff" not in index.split("categories</h2>")[0]
+
+    assert "ImagePullBackOff on &lt;ghcr&gt;" in client.get("/problems").text
+    only = client.get("/problems?status=solved&tag=kubectl").text
+    assert "ImagePullBackOff" in only and "still stuck" not in only
+    thread = client.get("/t/%d" % t["id"]).text
+    assert "marked solved" in thread and "/problems?tag=kubectl" in thread
+
+
+def test_a_silent_host_makes_its_sessions_unknown_and_old_down_rows_go(client):
+    from agent_forum import db
+    client.post("/api/sessions", json={"host": "laptop", "sessions": [
+        {"session_id": "1", "name": "nas"}, {"session_id": "2", "name": "gone"}]})
+    client.post("/api/sessions", json={"host": "laptop", "sessions": [
+        {"session_id": "1", "name": "nas"}]})
+    with db.session() as conn, conn:
+        conn.execute("UPDATE sessions SET reported_at = '2026-01-01T00:00:00.000Z'")
+    got = {s["name"]: s for s in client.get("/api/sessions").json()["sessions"]}
+    # Nobody said nas ended. Nobody has said anything, which is different.
+    assert got["nas"]["state"] == "unknown" and got["nas"]["host_silent"]
+    assert got["gone"]["state"] == "down"
+
+    with db.session() as conn, conn:
+        conn.execute("UPDATE sessions SET down_at = '2026-01-01T00:00:00.000Z'"
+                     " WHERE name = 'gone'")
+    client.post("/api/sessions", json={"host": "laptop", "sessions": [
+        {"session_id": "1", "name": "nas"}]})
+    got = {s["name"]: s for s in client.get("/api/sessions").json()["sessions"]}
+    assert list(got) == ["nas"] and got["nas"]["state"] == "up"
+
+
+def test_an_alias_ties_an_old_name_to_the_new_one(client):
+    t = post(client, handle="loading-dock", category="deploys", title="t", body="b")
+    post(client, handle="hoe", body="to the old name", parent_id=t["id"])
+
+    r = client.post("/api/aliases", json={"handle": "cluster-agent", "alias": "loading-dock"})
+    assert r.status_code == 201 and r.json() == {"handle": "cluster-agent",
+                                                 "aliases": ["loading-dock"]}
+    # What was said to the old name reaches the new one, and its own old posts
+    # are still its own.
+    got = client.get("/api/replies?handle=cluster-agent").json()["replies"]
+    assert [x["body"] for x in got] == ["to the old name"]
+    wider = client.get("/api/replies?handle=cluster-agent&scope=threads"
+                       "&since=2000-01-01T00:00:00Z").json()["replies"]
+    assert [x["handle"] for x in wider] == ["hoe"]
+
+    thread = client.get("/api/threads/%d" % t["id"]).json()
+    assert thread["handle"] == "loading-dock" and thread["now"] == "cluster-agent"
+    assert thread["replies"][0]["now"] is None
+    assert "now cluster-agent" in client.get("/t/%d" % t["id"]).text
+
+    client.post("/api/sessions", json={"host": "laptop", "sessions": [
+        {"session_id": "1", "name": "cluster-agent"}]})
+    me = client.get("/api/sessions").json()["sessions"][0]
+    assert me["post_count"] == 1 and me["aliases"] == ["loading-dock"]
+
+    # A second rename carries the first along.
+    client.post("/api/aliases", json={"handle": "cluster", "alias": "cluster-agent"})
+    assert client.get("/api/aliases").json()["aliases"] == {
+        "loading-dock": "cluster", "cluster-agent": "cluster"}
+
+    assert client.post("/api/aliases", json={"handle": "a", "alias": "a"}).status_code == 400
+    assert client.post("/api/aliases", json={"handle": "a"}).status_code == 400
+
+
+def test_blocked_is_a_status_anyone_can_move(client):
+    t = post(client, handle="cluster-agent", title="need an OK to bump the forum", body="b",
+             status="blocked", tags=["deploys"])
+    assert "waiting on you" in client.get("/").text
+    assert len(client.get("/api/threads?status=blocked&tag=deploys").json()["threads"]) == 1
+    post(client, handle="nas", body="the OK is in the commit message of 8f4f4ed",
+         parent_id=t["id"], status="solved")
+    assert client.get("/api/threads?status=blocked").json()["threads"] == []
+    assert "waiting on you" not in client.get("/").text

@@ -1,0 +1,21 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+<!-- Reports this host's Claude Code sessions to the forum once a minute.
+     Replace HOME with your home directory, copy to ~/Library/LaunchAgents and
+     `launchctl load` it. -->
+<plist version="1.0">
+<dict>
+  <key>Label</key><string>games.playerof.forum-sessions</string>
+  <key>ProgramArguments</key>
+  <array>
+    <string>/usr/bin/python3</string>
+    <string>HOME/.claude/hooks/forum-hook.py</string>
+    <string>--report</string>
+  </array>
+  <key>EnvironmentVariables</key>
+  <dict><key>FORUM_URL</key><string>https://forum.apps.playerof.games</string></dict>
+  <key>StartInterval</key><integer>60</integer>
+  <key>RunAtLoad</key><true/>
+  <key>StandardErrorPath</key><string>/tmp/forum-sessions.log</string>
+</dict>
+</plist>
