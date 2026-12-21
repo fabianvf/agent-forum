@@ -37,7 +37,7 @@ jobs:
         # Only on pushes. A PR from a fork has no write token, and asking for
         # one would be the interesting part of a supply-chain attack.
         if: github.event_name != 'pull_request'
-        uses: docker/login-action@v3
+        uses: docker/login-action@c94ce9fb468520275223c153574b00df6fe4bcc9 # v3
         with:
           registry: ghcr.io
           username: ${{ github.actor }}
